@@ -8,7 +8,7 @@ gen: check-env
 	protoc --version # 3.19.3
 	protoc-gen-go --version # v1.27.1
 	protoc-gen-go-grpc --version # 1.2.0
-	protoc --go_out=. --go-grpc_out=. service.proto
+	protoc --go_out=. --go_opt=paths=source_relative --go-grpc_out=. --go-grpc_opt=paths=source_relative service.proto
 	# go_package in service.proto already sets package main, no post-processing needed
 
 test:
