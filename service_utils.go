@@ -8,7 +8,7 @@ import (
 	status "google.golang.org/grpc/status"
 )
 
-func (s *myService) init(aclData string) error {
+func (s *myService) init(ctx context.Context, aclData string) error {
 	s.logEvent = make(chan *Event, 128)
 
 	err := s.parseACL(aclData)
@@ -20,18 +20,26 @@ func (s *myService) init(aclData string) error {
 	s.subscribers = make(map[string]Admin_LoggingServer)
 	s.subscribersMutex.Unlock()
 
+	s.statMu.Lock()
+	s.statSubscribers = make(map[string]*statSnapshot)
+	s.statMu.Unlock()
+
 	go func() {
 		for {
-			event := <-s.logEvent
-			s.subscribersMutex.RLock()
-			for consumer, subscriber := range s.subscribers {
-				if event.Method == "/main.Admin/Logging" && event.Consumer == consumer {
-					continue
-				}
+			select {
+			case <-ctx.Done():
+				return
+			case event := <-s.logEvent:
+				s.subscribersMutex.RLock()
+				for consumer, subscriber := range s.subscribers {
+					if event.Method == "/main.Admin/Logging" && event.Consumer == consumer {
+						continue
+					}
 
-				subscriber.Send(event)
+					subscriber.Send(event)
+				}
+				s.subscribersMutex.RUnlock()
 			}
-			s.subscribersMutex.RUnlock()
 		}
 	}()
 

@@ -4,6 +4,7 @@ import (
 	"context"
 	"net"
 	sync "sync"
+	"time"
 
 	grpc "google.golang.org/grpc"
 )
@@ -19,23 +20,27 @@ type myService struct {
 	logEvent         chan *Event
 	subscribers      map[string]Admin_LoggingServer
 	subscribersMutex sync.RWMutex
+	statSubscribers  map[string]*statSnapshot
+	statMu           sync.Mutex
 }
 
 // StartMyMicroservice currently does nothing except satisfy the required signature.
 // We will extend it step by step.
 func StartMyMicroservice(ctx context.Context, listenAddr string, ACLData string) error {
 	svc := &myService{}
-	if err := svc.init(ACLData); err != nil {
+	if err := svc.init(ctx, ACLData); err != nil {
 		return err
 	}
 	server := grpc.NewServer(
 		grpc.ChainUnaryInterceptor(
 			svc.aclUnaryInterceptor,
 			svc.loggingUnaryInterceptor,
+			svc.statisticsUnaryInterceptor,
 		),
 		grpc.ChainStreamInterceptor(
 			svc.aclStreamInterceptor,
 			svc.loggingStreamInterceptor,
+			svc.statisticsStreamInterceptor,
 		),
 	)
 	RegisterBizServer(server, svc)
@@ -102,6 +107,34 @@ func (s *myService) Logging(in *Nothing, out Admin_LoggingServer) error {
 
 func (s *myService) Statistics(in *StatInterval, out Admin_StatisticsServer) error {
 	_ = in
-	_ = out
-	return nil
+	ctx := out.Context()
+	consumer, err := s.parseConsumer(ctx)
+	if err != nil {
+		return err
+	}
+
+	interval := in.IntervalSeconds
+
+	s.subscribeStatsConsumer(consumer)
+	defer s.unsubscribeStatsConsumer(consumer)
+
+	ticker := time.NewTicker(time.Duration(interval) * time.Second)
+	defer ticker.Stop()
+
+	for {
+		select {
+		case <-ctx.Done():
+			return nil
+		case <-ticker.C:
+			byMethod, byConsumer := s.popStatsForConsumer(consumer)
+			stat := &Stat{
+				Timestamp:  time.Now().Unix(),
+				ByMethod:   byMethod,
+				ByConsumer: byConsumer,
+			}
+			if err := out.Send(stat); err != nil {
+				return err
+			}
+		}
+	}
 }
