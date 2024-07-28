@@ -9,10 +9,31 @@ import (
 )
 
 func (s *myService) init(aclData string) error {
+	s.logEvent = make(chan *Event, 128)
+
 	err := s.parseACL(aclData)
 	if err != nil {
 		return err
 	}
+
+	s.subscribersMutex.Lock()
+	s.subscribers = make(map[string]Admin_LoggingServer)
+	s.subscribersMutex.Unlock()
+
+	go func() {
+		for {
+			event := <-s.logEvent
+			s.subscribersMutex.RLock()
+			for consumer, subscriber := range s.subscribers {
+				if event.Method == "/main.Admin/Logging" && event.Consumer == consumer {
+					continue
+				}
+
+				subscriber.Send(event)
+			}
+			s.subscribersMutex.RUnlock()
+		}
+	}()
 
 	return nil
 }

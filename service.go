@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"net"
+	sync "sync"
 
 	grpc "google.golang.org/grpc"
 )
@@ -14,7 +15,10 @@ import (
 type myService struct {
 	UnimplementedBizServer
 	UnimplementedAdminServer
-	Roles map[string][]string
+	Roles            map[string][]string
+	logEvent         chan *Event
+	subscribers      map[string]Admin_LoggingServer
+	subscribersMutex sync.RWMutex
 }
 
 // StartMyMicroservice currently does nothing except satisfy the required signature.
@@ -25,8 +29,14 @@ func StartMyMicroservice(ctx context.Context, listenAddr string, ACLData string)
 		return err
 	}
 	server := grpc.NewServer(
-		grpc.UnaryInterceptor(svc.aclUnaryInterceptor),
-		grpc.StreamInterceptor(svc.aclStreamInterceptor),
+		grpc.ChainUnaryInterceptor(
+			svc.aclUnaryInterceptor,
+			svc.loggingUnaryInterceptor,
+		),
+		grpc.ChainStreamInterceptor(
+			svc.aclStreamInterceptor,
+			svc.loggingStreamInterceptor,
+		),
 	)
 	RegisterBizServer(server, svc)
 	RegisterAdminServer(server, svc)
@@ -72,6 +82,21 @@ func (s *myService) Test(ctx context.Context, in *Nothing) (*Nothing, error) {
 func (s *myService) Logging(in *Nothing, out Admin_LoggingServer) error {
 	_ = in
 	_ = out
+	ctx := out.Context()
+	consumer, err := s.parseConsumer(ctx)
+	if err != nil {
+		return err
+	}
+
+	s.subscribersMutex.Lock()
+	s.subscribers[consumer] = out
+	s.subscribersMutex.Unlock()
+
+	<-ctx.Done()
+	s.subscribersMutex.Lock()
+	delete(s.subscribers, consumer)
+	s.subscribersMutex.Unlock()
+
 	return nil
 }
 
