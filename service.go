@@ -2,6 +2,9 @@ package main
 
 import (
 	"context"
+	"net"
+
+	grpc "google.golang.org/grpc"
 )
 
 // Step 1: minimal skeleton only (no business logic yet).
@@ -16,9 +19,27 @@ type myService struct {
 // StartMyMicroservice currently does nothing except satisfy the required signature.
 // We will extend it step by step.
 func StartMyMicroservice(ctx context.Context, listenAddr string, ACLData string) error {
-	_ = ctx
-	_ = listenAddr
 	_ = ACLData
+	server := grpc.NewServer()
+	svc := &myService{}
+	RegisterBizServer(server, svc)
+	RegisterAdminServer(server, svc)
+
+	listener, err := net.Listen("tcp", listenAddr)
+	if err != nil {
+		return err
+	}
+
+	go func() {
+		<-ctx.Done()
+		server.Stop()
+		_ = listener.Close()
+	}()
+
+	go func() {
+		_ = server.Serve(listener)
+	}()
+
 	return nil
 }
 
